@@ -1,16 +1,27 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$SavePath,
-    [string[]]$ExpectedFinalizedMods = @('Daybreak DamageTracker v0.2.1'),
-    [int]$TimeoutSeconds = 55
+    [string[]]$ExpectedFinalizedMods,
+    [int]$TimeoutSeconds = 55,
+    [string]$TModLoaderDirectory = 'D:\steam\steamapps\common\tModLoader',
+    [string]$DotnetPath
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'IsolatedLoad.Helpers.ps1')
 
-$tModLoaderDirectory = 'D:\steam\steamapps\common\tModLoader'
-$dotnetPath = Join-Path $tModLoaderDirectory 'dotnet\dotnet.exe'
+$tModLoaderDirectory = (Resolve-Path -LiteralPath $TModLoaderDirectory).ProviderPath
+if (-not $DotnetPath) {
+    $DotnetPath = Join-Path $tModLoaderDirectory 'dotnet\dotnet.exe'
+}
+$dotnetPath = (Resolve-Path -LiteralPath $DotnetPath).ProviderPath
 $tModLoaderDll = Join-Path $tModLoaderDirectory 'tModLoader.dll'
+if (-not $ExpectedFinalizedMods) {
+    $identityLines = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\build.txt') |
+        Where-Object { $_ -match '^\s*(displayName|version)\s*=' }
+    $metadata = ConvertFrom-StringData ($identityLines -join "`n")
+    $ExpectedFinalizedMods = @("$($metadata.displayName) v$($metadata.version)")
+}
 $resolvedSavePath = [System.IO.Path]::GetFullPath($SavePath).TrimEnd('\', '/')
 $workspaceRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 
@@ -77,7 +88,7 @@ try {
             $logText = Get-Content -LiteralPath $stdoutPath -Raw
             $allExpectedModsFinalized = $true
             foreach ($expectedMod in $ExpectedFinalizedMods) {
-                if ($logText -notmatch [regex]::Escape("Finalizing Content: $expectedMod")) {
+                if (-not (Test-IsolatedLoadFinalizedMod $logText $expectedMod)) {
                     $allExpectedModsFinalized = $false
                     break
                 }

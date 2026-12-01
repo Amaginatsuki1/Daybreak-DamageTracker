@@ -59,4 +59,9 @@ Assert-OwnershipCase 'unavailable command line' (Test-IsolatedLoadOwnedHost $mis
 $canonicalSave = New-TestHost ($command.Replace($save, ($save.ToUpperInvariant() + '\')))
 Assert-OwnershipCase 'absolute path case and trailing separator' (Test-IsolatedLoadOwnedHost $canonicalSave $dotnet $dll $save $launch @()) $true
 
-Write-Output "Passed $cases isolated-load ownership checks; no processes were started or stopped."
+$expected = 'Daybreak DamageTracker v0.2.1'
+Assert-OwnershipCase 'exact finalization line' (Test-IsolatedLoadFinalizedMod "Loaded`r`nFinalizing Content: $expected`r`nChoose World:" $expected) $true
+Assert-OwnershipCase 'different patch version' (Test-IsolatedLoadFinalizedMod "Finalizing Content: ${expected}0" $expected) $false
+Assert-OwnershipCase 'embedded finalization text' (Test-IsolatedLoadFinalizedMod "Skipped Finalizing Content: $expected" $expected) $false
+
+Write-Output "Passed $cases isolated-load checks; no processes were started or stopped."

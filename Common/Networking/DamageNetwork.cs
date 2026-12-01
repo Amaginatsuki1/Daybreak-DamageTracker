@@ -20,7 +20,8 @@ internal enum DamagePacketType : byte
     EncounterSuspended,
     EncounterCompleted,
     PrivateDotDamage,
-    ServerStateResponse
+    ServerStateResponse,
+    BossClosed
 }
 
 internal static class DamageNetwork
@@ -171,6 +172,10 @@ internal static class DamageNetwork
 
             case DamagePacketType.EncounterCompleted when Main.netMode == NetmodeID.MultiplayerClient:
                 ClientRuntime.OnEncounterCompleted(reader.ReadInt64());
+                break;
+
+            case DamagePacketType.BossClosed when Main.netMode == NetmodeID.MultiplayerClient:
+                ClientRuntime.OnBossClosed(reader.ReadInt64(), PacketIO.ReadClosedBoss(reader));
                 break;
 
             case DamagePacketType.PublicResult when Main.netMode == NetmodeID.MultiplayerClient:
@@ -369,13 +374,13 @@ internal static class DamageNetwork
     {
         ModPacket packet = NewPacket(DamagePacketType.EncounterArmed);
         packet.Write(encounterId);
-        PacketIO.WriteBosses(packet, bosses);
+        PacketIO.WriteArmedBosses(packet, bosses);
         if (!ModPacketBudget.FitsCompletePacket(packet.BaseStream.Position))
         {
             packet.Close();
             packet = NewPacket(DamagePacketType.EncounterArmed);
             packet.Write(encounterId);
-            PacketIO.WriteBosses(packet, bosses, includeAssociationMetadata: false);
+            PacketIO.WriteArmedBosses(packet, bosses, includeAssociationMetadata: false);
             DaybreakDamageTrackerMod.Instance.Logger.Warn(
                 $"Trimmed association metadata from an oversized encounter-armed packet for encounter {encounterId}.");
         }
@@ -653,8 +658,13 @@ internal static class DamageNetwork
             EncounterPlayerKey recipient = PlayerConnectionRegistry.GetCurrent(i);
             long? ownDamage = FindOwnDamage(result, recipient);
             ResultRecipients recipients = ResultRecipientPolicy.FailClosed(ServerConfigService.Current.Recipients);
+            long cutoff = QueuedPrivateDot.GetEnqueuedSequence(recipient);
             if (!ResultRecipientPolicy.CanReceive(recipients, recipients, ownDamage.HasValue))
+            {
+                if (result.Bosses.FirstOrDefault() is BossPresentation boss)
+                    SendOrdered(recipient, cutoff, client => SendBossClosed(result.EncounterId, boss, client));
                 continue;
+            }
 
             // For a live delivery the active recipient is known to have dealt either the
             // matched amount or zero, even when the public ledger has no row for them.
@@ -662,7 +672,7 @@ internal static class DamageNetwork
             // OnPublicResult cannot freeze/reconcile the source tree before older rows.
             SendOrdered(
                 recipient,
-                QueuedPrivateDot.GetEnqueuedSequence(recipient),
+                cutoff,
                 client => SendResult(result, client, ownDamage ?? 0));
         }
     }
@@ -777,6 +787,14 @@ internal static class DamageNetwork
                 });
             SendChecked(entry, toClient, "history result");
         }
+    }
+
+    private static void SendBossClosed(long encounterId, BossPresentation boss, int toClient)
+    {
+        ModPacket packet = NewPacket(DamagePacketType.BossClosed);
+        packet.Write(encounterId);
+        PacketIO.WriteClosedBoss(packet, boss);
+        SendChecked(packet, toClient, "boss closed");
     }
 
     private static void SendResult(PublicResultSnapshot result, int toClient, long ownDamage)

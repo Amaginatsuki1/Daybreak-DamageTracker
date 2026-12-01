@@ -61,7 +61,26 @@ internal static class PacketIO
         }.SanitizedClone();
     }
 
-    public static void WriteBosses(
+    public static void WriteArmedBosses(BinaryWriter writer, IReadOnlyList<BossPresentation> bosses, bool includeAssociationMetadata = true)
+        => WriteBosses(writer, bosses, includeAssociationMetadata: includeAssociationMetadata, includeBodyDamage: false, includeFinalBlow: false);
+
+    // Non-recipients need the association boundary to retire local observations.
+    // This packet has no result, player, damage or outcome fields.
+    public static void WriteClosedBoss(BinaryWriter writer, BossPresentation boss)
+    {
+        writer.Write(BoundedStringIO.StableIdentity(boss.Key, MaximumBossTextLength));
+        WriteNpcTypes(writer, boss.AssociatedNpcTypes);
+        WriteNpcInstances(writer, boss.AssociatedNpcInstances);
+    }
+
+    public static BossPresentation ReadClosedBoss(BinaryReader reader) => new()
+    {
+        Key = BoundedStringIO.Read(reader, MaximumBossTextLength, "boss key"),
+        AssociatedNpcTypes = ReadNpcTypes(reader),
+        AssociatedNpcInstances = ReadNpcInstances(reader)
+    };
+
+    private static void WriteBosses(
         BinaryWriter writer,
         IReadOnlyList<BossPresentation> bosses,
         int maximumBossCount = 32,

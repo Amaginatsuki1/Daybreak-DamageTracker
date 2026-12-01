@@ -4,6 +4,20 @@
 
 Notable changes are documented here. Versions follow the mod version in `build.txt`.
 
+## 0.2.2
+
+### 简体中文
+
+- 结算时结合开战和结算消息里的 NPC 实例归属，补回晚确认的召唤物伤害。存活召唤物的旧伤害不会混入同一场战斗中再次召唤的同名 Boss。
+- 开启“仅参与者接收”时，旁观客户端会清理本地暂记的命中，保留其原有历史记录。开战同步仅传送识别 Boss 所需的数据。
+- 隔离专服测试可指定另一套 tModLoader 运行时，并按完整模组名称和版本核验加载日志。服务端和客户端请同时使用 0.2.2。
+
+### English
+
+- Reconciles pending hits with the NPC associations supplied at both encounter start and settlement. Surviving adds from a settled Boss can no longer contribute private sources to a repeat summon in the same encounter.
+- With participant-only delivery, spectators discard provisional hits when a Boss settles. Only eligible players receive a result. Encounter updates omit damage and final-blow fields from their payload values.
+- The isolated server check can target a separate tModLoader runtime and verifies the full mod name and version. Install 0.2.2 on the server and every client.
+
 ## 0.2.1
 
 ### 简体中文

@@ -1,4 +1,10 @@
-# Pure ownership predicates shared by the runner and its no-game regression tests.
+# Match the complete line so v0.2.10 cannot satisfy a check for v0.2.1.
+function Test-IsolatedLoadFinalizedMod {
+    param([string]$LogText, [string]$ExpectedMod)
+
+    return $LogText -cmatch ('(?m)^' + [regex]::Escape("Finalizing Content: $ExpectedMod") + '[ \t]*\r?$')
+}
+
 function Test-IsolatedLoadChildPath {
     param([string]$Path, [string]$WorkspaceRoot)
 

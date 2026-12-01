@@ -62,6 +62,113 @@ List<(string Name, Action Run)> tests =
         AssertTree(Finish(a, 18), (11, 15), (33, 3));
         AssertTree(Finish(b, 20), (22, 20));
     }),
+    ("the final result can identify a pending add before its sources are frozen", () =>
+    {
+        NPC add = Spawn(12, 20, 410);
+        NPC siblingAdd = Spawn(13, 20, 411);
+        BossPresentation sibling = Boss("B", new AssociatedNpcInstance(13, 20, 411));
+        Arm(Boss("A"), sibling);
+        Hit(add, 11, 15);
+        Hit(siblingAdd, 22, 7);
+        AssertTree(Finish(Boss("A", new AssociatedNpcInstance(12, 20, 410)), 15), (11, 15));
+        AssertTree(Finish(sibling, 7), (22, 7));
+    }),
+    ("a surviving add cannot donate damage to a repeat summon after a compact result", () =>
+    {
+        NPC oldAdd = Spawn(12, 20, 420);
+        BossPresentation sibling = Boss("B");
+        Arm(Boss("A", new AssociatedNpcInstance(12, 20, 420)), sibling);
+        Hit(oldAdd, 11, 5);
+        AssertTree(Finish(Boss("A"), 5), (11, 5));
+        Hit(oldAdd, 11, 30);
+        NPC newAdd = Spawn(13, 20, 421);
+        BossPresentation next = Boss("A", new AssociatedNpcInstance(13, 20, 421));
+        next.AssociatedNpcTypes = [20];
+        Arm(next, sibling);
+        Hit(oldAdd, 11, 40);
+        Hit(newAdd, 22, 20);
+        AssertTree(Finish(next, 20, occurrence: 2), (22, 20));
+    }),
+    ("ambiguous final ownership cannot move a pending hit to either sibling", () =>
+    {
+        NPC add = Spawn(12, 20, 430);
+        Arm(Boss("A"), Boss("B"));
+        Hit(add, 11, 25);
+        // Both Bosses claim this instance while its hit is still pending.
+        BossPresentation b = Boss("B", new AssociatedNpcInstance(12, 20, 430));
+        BossPresentation a = Boss("A", new AssociatedNpcInstance(12, 20, 430));
+        Arm(a, b);
+        AssertTree(Finish(a, 0));
+        Hit(add, 11, 25);
+        NPC body = Spawn(13, 21, 431);
+        b.AssociatedNpcTypes = [21];
+        Arm(b);
+        Hit(body, 22, 5);
+        AssertTree(Finish(b, 5), (22, 5));
+    }),
+    ("a delayed result from another encounter cannot clear the current Boss", () =>
+    {
+        NPC body = Spawn(12, 20, 440);
+        BossPresentation current = Boss("A", new AssociatedNpcInstance(12, 20, 440));
+        ClientRuntime.OnEncounterArmed(2, [current]);
+        Finish(Boss("A"), 10);
+        Hit(body, 22, 20);
+        AssertTree(Finish(Boss("A"), 20, encounterId: 2), (22, 20));
+    }),
+    ("a filtered result retires local hits without adding a history entry", () =>
+    {
+        NPC oldAdd = Spawn(12, 20, 450);
+        BossPresentation old = Boss("A", new AssociatedNpcInstance(12, 20, 450));
+        BossPresentation sibling = Boss("B");
+        Arm(old, sibling);
+        Hit(oldAdd, 11, 30);
+        old.BodyDamage = 123;
+        old.FinalBlowPlayerName = "hidden";
+        old.FinalBlowKind = FinalBlowKind.DirectHit;
+        old.Outcome = EncounterOutcome.Victory;
+        using MemoryStream stream = new();
+        using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+            PacketIO.WriteClosedBoss(writer, old);
+        stream.Position = 0;
+        using BinaryReader reader = new(stream);
+        BossPresentation closed = PacketIO.ReadClosedBoss(reader);
+        Equal(stream.Length, stream.Position);
+        Equal(old.Key, closed.Key);
+        Equal(old.AssociatedNpcInstances.Single(), closed.AssociatedNpcInstances.Single());
+        Equal(0L, closed.BodyDamage);
+        Equal(string.Empty, closed.FinalBlowPlayerName);
+        Equal(FinalBlowKind.None, closed.FinalBlowKind);
+        Equal(EncounterOutcome.Unknown, closed.Outcome);
+        ClientRuntime.OnBossClosed(1, closed);
+        Equal(0, ClientResultHistory.Entries.Count);
+
+        NPC newAdd = Spawn(13, 20, 451);
+        BossPresentation next = Boss("A", new AssociatedNpcInstance(13, 20, 451));
+        Arm(next, sibling);
+        Hit(newAdd, 22, 20);
+        AssertTree(Finish(next, 20, occurrence: 2), (22, 20));
+    }),
+    ("armed and compact armed packets omit result-only values", () =>
+    {
+        BossPresentation boss = Boss("A", new AssociatedNpcInstance(12, 20, 460));
+        boss.BodyDamage = 99;
+        boss.FinalBlowPlayerName = "hidden";
+        boss.FinalBlowKind = FinalBlowKind.DirectHit;
+        foreach (bool includeAssociations in new[] { true, false })
+        {
+            using MemoryStream stream = new();
+            using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+                PacketIO.WriteArmedBosses(writer, [boss], includeAssociations);
+            stream.Position = 0;
+            using BinaryReader reader = new(stream);
+            BossPresentation armed = PacketIO.ReadBosses(reader).Single();
+            Equal(boss.Key, armed.Key);
+            Equal(includeAssociations ? 1 : 0, armed.AssociatedNpcInstances.Count);
+            Equal(0L, armed.BodyDamage);
+            Equal(string.Empty, armed.FinalBlowPlayerName);
+            Equal(FinalBlowKind.None, armed.FinalBlowKind);
+        }
+    }),
     ("Armed metadata arriving before SyncNPC survives SetDefaults", () =>
     {
         Spawn(12, 20, 500);
@@ -235,11 +342,12 @@ static void Hit(NPC npc, int weapon, int damage)
     => ClientRuntime.RecordPrivateDamage(npc, new(DamageRootKind.Item, weapon),
         new(DamageLeafKind.ItemBody, weapon), damage);
 
-static SourceTreeSnapshot Finish(BossPresentation boss, long damage)
+static SourceTreeSnapshot Finish(BossPresentation boss, long damage, long encounterId = 1, int occurrence = 1)
 {
     ClientRuntime.OnPublicResult(new PublicResultSnapshot
     {
-        EncounterId = 1,
+        EncounterId = encounterId,
+        BossOccurrence = occurrence,
         Bosses = [boss],
         TeamDamage = damage,
         Outcome = EncounterOutcome.Victory

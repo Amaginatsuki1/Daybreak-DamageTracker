@@ -12,7 +12,7 @@ internal static class ClientRuntime
     private static readonly Dictionary<PrivateSourceBucketKey, MutableSourceTree> CurrentSources = [];
     private static readonly Dictionary<TargetSourceKey, MutableSourceTree> SuspendedSources = [];
     private static readonly Dictionary<(NpcInstanceKey Instance, int NpcType), HashSet<string>> ExactAssociationKeys = [];
-    private static readonly HashSet<(NpcInstanceKey Instance, int NpcType, string BossKey)> ResolvedExactAssociations = [];
+    private static readonly HashSet<(NpcInstanceKey Instance, int NpcType)> ResolvedExactAssociations = [];
     private static readonly Dictionary<int, long> LatestNpcSpawnSerials = [];
     private static readonly List<BossPresentation> ActiveBosses = [];
     private static readonly ChatSummaryBatcher ChatSummary = new();
@@ -246,13 +246,12 @@ internal static class ClientRuntime
         {
             if (IsObsolete(target.Instance))
                 return;
-            match = PrivateSourceAttributionPolicy.Resolve(MatchingBossKeys(targetKey));
+            match = MatchTarget(targetKey);
         }
-        if (match.Kind == PrivateSourceMatchKind.Ambiguous)
+        if (match.Kind is PrivateSourceMatchKind.Ambiguous or PrivateSourceMatchKind.Closed)
         {
-            // The server deliberately excludes ambiguous targets from every Boss.
-            // Dropping the private atom here prevents it from becoming falsely
-            // unique after one sibling result is removed from ActiveBosses.
+            // A shared target or a surviving add from a finished Boss must
+            // never become a source for a later summon.
             return;
         }
 
@@ -263,10 +262,10 @@ internal static class ClientRuntime
 
     public static void OnPublicResult(PublicResultSnapshot result, long? localTotal)
     {
-        bool matchesCurrent = _encounterPrepared && (ActiveEncounterId == 0 || ActiveEncounterId == result.EncounterId);
         BossPresentation? boss = result.Bosses.FirstOrDefault();
-        SourceTreeSnapshot privateTree = matchesCurrent && localTotal.HasValue && boss is not null
-            ? ExtractSourcesForBoss(boss).Reconcile(localTotal.Value)
+        MutableSourceTree? sources = boss is null ? null : CloseBossSources(result.EncounterId, boss, localTotal.HasValue);
+        SourceTreeSnapshot privateTree = sources is not null && localTotal.HasValue
+            ? sources.Reconcile(localTotal.Value)
             : SourceTreeSnapshot.Unavailable(localTotal);
 
         ClientHistoryEntry entry = new()
@@ -276,13 +275,6 @@ internal static class ClientRuntime
         };
         ClientResultHistory.Add(entry, HistoryCapacity);
 
-        if (boss is not null)
-        {
-            foreach (AssociatedNpcInstance instance in boss.AssociatedNpcInstances)
-                ResolvedExactAssociations.Add((new NpcInstanceKey(instance.NpcIndex, instance.SpawnSerial), instance.NpcType, boss.Key));
-            ActiveBosses.RemoveAll(value => value.Key.Equals(boss.Key, StringComparison.Ordinal));
-            RebuildExactAssociations();
-        }
         if (_effectivePresentation.ChatSummary)
             ChatSummary.Queue((long)Main.GameUpdateCount);
 
@@ -377,18 +369,35 @@ internal static class ClientRuntime
         return args.Length == 0 ? value : string.Format(CultureInfo.CurrentCulture, value, args);
     }
 
-    private static MutableSourceTree ExtractSourcesForBoss(BossPresentation resultBoss)
+    public static void OnBossClosed(long encounterId, BossPresentation boss)
+        => CloseBossSources(encounterId, boss, collectSources: false);
+
+    private static MutableSourceTree? CloseBossSources(long encounterId, BossPresentation resultBoss, bool collectSources)
     {
+        if (!_encounterPrepared || (ActiveEncounterId != 0 && ActiveEncounterId != encounterId))
+            return null;
+
+        // Either the armed packet or the result can omit associations to fit the
+        // packet budget. Use both snapshots while the other Bosses still participate.
+        ActiveBosses.Add(resultBoss);
+        RebuildExactAssociations();
         ResolvePendingSources();
-        MutableSourceTree extracted = new();
+        MutableSourceTree? extracted = collectSources ? new() : null;
         foreach ((PrivateSourceBucketKey bucket, MutableSourceTree tree) in CurrentSources.ToArray())
         {
             if (!bucket.BossKey.Equals(resultBoss.Key, StringComparison.Ordinal))
                 continue;
 
-            extracted.MergeFrom(tree);
+            extracted?.MergeFrom(tree);
             CurrentSources.Remove(bucket);
         }
+        foreach (var (target, owners) in ExactAssociationKeys)
+        {
+            if (owners.Contains(resultBoss.Key))
+                ResolvedExactAssociations.Add(target);
+        }
+        ActiveBosses.RemoveAll(value => value.Key.Equals(resultBoss.Key, StringComparison.Ordinal));
+        RebuildExactAssociations();
         return extracted;
     }
 
@@ -411,35 +420,32 @@ internal static class ClientRuntime
     private static TargetSourceKey TargetKey(TargetSnapshot target)
         => new(target.Instance, target.NpcType, target.RootNpcType, target.ExactOwnerBossKey);
 
-    private static List<string> MatchingBossKeys(TargetSourceKey target)
+    private static PrivateSourceMatch MatchTarget(TargetSourceKey target)
     {
         if (!string.IsNullOrEmpty(target.ExactOwnerBossKey))
         {
-            return ActiveBosses
-                .Where(value => value.Key.Equals(target.ExactOwnerBossKey, StringComparison.Ordinal))
-                .Select(value => value.Key)
-                .ToList();
+            return ActiveBosses.Any(value => value.Key.Equals(target.ExactOwnerBossKey, StringComparison.Ordinal))
+                ? new(PrivateSourceMatchKind.Unique, target.ExactOwnerBossKey)
+                : new(PrivateSourceMatchKind.Pending, string.Empty);
         }
         if (!target.Instance.IsValid || IsObsolete(target.Instance))
-            return [];
+            return new(PrivateSourceMatchKind.Pending, string.Empty);
 
+        if (ResolvedExactAssociations.Contains((target.Instance, target.NpcType)))
+            return new(PrivateSourceMatchKind.Closed, string.Empty);
         if (ExactAssociationKeys.TryGetValue((target.Instance, target.NpcType), out HashSet<string>? exact))
-        {
-            return exact.ToList();
-        }
+            return PrivateSourceAttributionPolicy.Resolve(exact);
 
         // A type-only match is safe only while the captured instance is still the
         // same slot occupant. Late unresolved atoms must never acquire a replacement
         // NPC's body/root membership merely because its type happens to match.
         if (target.Instance.Slot >= Main.maxNPCs ||
             DamageTrackingGlobalNpc.GetSpawnSerial(Main.npc[target.Instance.Slot]) != target.Instance.SpawnSerial)
-            return [];
+            return new(PrivateSourceMatchKind.Pending, string.Empty);
 
-        return ActiveBosses
+        return PrivateSourceAttributionPolicy.Resolve(ActiveBosses
             .Where(candidate => Matches(candidate, target))
-            .Select(candidate => candidate.Key)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+            .Select(candidate => candidate.Key));
     }
 
     public static void OnNpcInstanceReset(int npcIndex)
@@ -502,15 +508,6 @@ internal static class ClientRuntime
                 owners.Add(boss.Key);
             }
         }
-        foreach ((NpcInstanceKey instance, int npcType, string bossKey) in ResolvedExactAssociations)
-        {
-            if (IsObsolete(instance))
-                continue;
-            (NpcInstanceKey Instance, int NpcType) key = (instance, npcType);
-            if (!ExactAssociationKeys.TryGetValue(key, out HashSet<string>? owners))
-                ExactAssociationKeys[key] = owners = new HashSet<string>(StringComparer.Ordinal);
-            owners.Add(bossKey);
-        }
     }
 
     private static void ResolvePendingSources()
@@ -519,7 +516,7 @@ internal static class ClientRuntime
                      .Where(pair => string.IsNullOrEmpty(pair.Key.BossKey))
                      .ToArray())
         {
-            PrivateSourceMatch match = PrivateSourceAttributionPolicy.Resolve(MatchingBossKeys(bucket.Target));
+            PrivateSourceMatch match = MatchTarget(bucket.Target);
             if (match.Kind == PrivateSourceMatchKind.Pending)
                 continue;
 

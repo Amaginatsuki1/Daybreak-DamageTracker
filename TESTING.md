@@ -1,9 +1,30 @@
 # Test checklist
 
+## 0.2.2 focused acceptance
+
+Use two clients and an isolated dedicated server, all running 0.2.2. Use different weapons
+in the following steps so the source tree makes a misplaced hit visible.
+
+1. Fight two Bosses with overlapping lifetimes. Hit an add or shield shortly before its
+   owner dies, including with network latency. An exact server association received with
+   the result should identify the weapon. Check the surviving Boss's tree separately.
+2. Leave a first-summon's add alive and summon the same Boss again while the other Boss
+   is still active. Damage the old add and the new add with different weapons. In the
+   second result only the new summon's weapon should contribute to its private breakdown.
+3. Set result recipients to participants. Have one client spectate the first kill, then
+   participate in the second. The spectator should receive no first popup, chat result or
+   history row. Both clients should see their own weapon breakdown after the second kill.
+4. Repeat the core encounter checks below, including a Calamity multi-phase fight, Boss
+   Rush, a reconnect and a reused NPC slot. Check the ranking and each client's own total.
+
+The isolated loader accepts `-TModLoaderDirectory` and `-DotnetPath` to test an official
+standalone runtime. Pass its version and the dependency versions in `-ExpectedFinalizedMods`
+to verify the entire combination.
+
 ## 0.2.1 focused acceptance
 
-Use a disposable test world and identical 0.2.1 packages on both clients and the dedicated
-server. Do not upgrade a production server merely to execute this checklist.
+These checks also apply to 0.2.2. Use a disposable world and identical packages on both
+clients and the dedicated server.
 
 1. **Totals:** finish a fight containing both identified weapon damage and an unidentified
    private DoT source. Every displayed root total must sum to the local canonical total;
