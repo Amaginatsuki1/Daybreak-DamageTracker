@@ -89,23 +89,40 @@ internal sealed class RecipientBatchQueue<TRecipient, TEntry>
 
     public List<RecipientBatch<TRecipient, TEntry>> Drain()
     {
-        lock (_sync)
+        List<RecipientBatch<TRecipient, TEntry>> batches = [];
+        Drain(batches.Add);
+        return batches;
+    }
+
+    // Materialize one packet at a time. Its delivery may release a lifecycle
+    // notification and change the next sequence boundary for this recipient.
+    public void Drain(
+        Action<RecipientBatch<TRecipient, TEntry>> deliver,
+        Func<TRecipient, long>? nextBoundary = null)
+    {
+        for (int sent = 0; sent < _maximumBatchesPerDrain; sent++)
         {
-            if (_entries.Count == 0)
-                return [];
-
-            List<RecipientBatch<TRecipient, TEntry>> batches = [];
-            while (batches.Count < _maximumBatchesPerDrain && _recipientOrder.Count > 0)
+            RecipientBatch<TRecipient, TEntry> batch;
+            lock (_sync)
             {
+                if (_recipientOrder.Count == 0)
+                    return;
                 TRecipient recipient = _recipientOrder.Dequeue();
-                if (!_entries.TryGetValue(recipient, out List<TEntry>? recipientEntries) || recipientEntries.Count == 0)
-                    continue;
-
-                int count = Math.Min(_maximumBatchSize, recipientEntries.Count);
-                TEntry[] batch = recipientEntries.GetRange(0, count).ToArray();
-                recipientEntries.RemoveRange(0, count);
-                batches.Add(new RecipientBatch<TRecipient, TEntry>(recipient, batch));
+                List<TEntry> recipientEntries = _entries[recipient];
                 _drainedSequences.TryGetValue(recipient, out long drained);
+                int count = Math.Min(_maximumBatchSize, recipientEntries.Count);
+                if (nextBoundary is not null)
+                {
+                    long remaining = nextBoundary(recipient) - drained;
+                    if (remaining <= 0)
+                    {
+                        _recipientOrder.Enqueue(recipient);
+                        continue;
+                    }
+                    count = (int)Math.Min(count, remaining);
+                }
+                batch = new RecipientBatch<TRecipient, TEntry>(recipient, recipientEntries.GetRange(0, count));
+                recipientEntries.RemoveRange(0, count);
                 _drainedSequences[recipient] = drained > long.MaxValue - count
                     ? long.MaxValue
                     : drained + count;
@@ -115,8 +132,7 @@ internal sealed class RecipientBatchQueue<TRecipient, TEntry>
                 else
                     _entries.Remove(recipient);
             }
-
-            return batches;
+            deliver(batch);
         }
     }
 

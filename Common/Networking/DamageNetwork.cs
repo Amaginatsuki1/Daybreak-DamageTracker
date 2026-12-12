@@ -349,11 +349,14 @@ internal static class DamageNetwork
     {
         if (Main.netMode != NetmodeID.Server)
             return;
-        for (int i = 0; i < Main.maxPlayers; i++)
+        // Hidden fields were omitted from previous deliveries. Re-project the
+        // authoritative history under both the frozen and current recipient policy.
+        // Keep the refresh behind any settlement waiting on private damage.
+        SendOrderedToActiveConnections(client =>
         {
-            if (Main.player[i].active)
-                SendPresentation(i);
-        }
+            SendPresentation(client);
+            SendHistory(client);
+        });
     }
 
     public static void SendEncounterArmed(long encounterId, IReadOnlyList<BossPresentation> bosses, int toClient = -1)
@@ -619,10 +622,10 @@ internal static class DamageNetwork
         if (QueuedPrivateDot.RecipientCount == 0)
             return;
 
-        foreach (RecipientBatch<EncounterPlayerKey, PendingPrivateDotEntry> batch in QueuedPrivateDot.Drain())
+        QueuedPrivateDot.Drain(batch =>
         {
             if (!PlayerConnectionRegistry.IsCurrent(batch.Recipient))
-                continue;
+                return;
 
             ModPacket packet = NewPacket(DamagePacketType.PrivateDotDamage);
             packet.Write(PrivateDotBatchProtocolVersion);
@@ -644,7 +647,10 @@ internal static class DamageNetwork
                 }
             }
             SendChecked(packet, batch.Recipient.PlayerIndex, "private DoT batch");
-        }
+            FlushPendingOrderedMessages(batch.Recipient);
+        }, recipient => PendingOrderedMessages.TryGetValue(recipient, out var pending)
+            ? pending.Peek().RequiredPrivateDotSequence
+            : long.MaxValue);
     }
 
     public static void SendResultToConfiguredRecipients(PublicResultSnapshot result)
@@ -713,27 +719,27 @@ internal static class DamageNetwork
     private static void FlushPendingOrderedMessages()
     {
         foreach (EncounterPlayerKey recipient in PendingOrderedMessages.Keys.ToArray())
+            FlushPendingOrderedMessages(recipient);
+    }
+
+    private static void FlushPendingOrderedMessages(EncounterPlayerKey recipient)
+    {
+        if (!PendingOrderedMessages.TryGetValue(recipient, out var pending))
+            return;
+        if (!PlayerConnectionRegistry.IsCurrent(recipient))
         {
-            if (!PlayerConnectionRegistry.IsCurrent(recipient))
-            {
-                PendingOrderedMessages.Remove(recipient);
-                continue;
-            }
-
-            Queue<PendingOrderedMessage> pending = PendingOrderedMessages[recipient];
-            while (pending.Count > 0)
-            {
-                PendingOrderedMessage next = pending.Peek();
-                if (!QueuedPrivateDot.IsDrainedThrough(recipient, next.RequiredPrivateDotSequence))
-                    break;
-
-                pending.Dequeue();
-                next.Send(recipient.PlayerIndex);
-            }
-
-            if (pending.Count == 0)
-                PendingOrderedMessages.Remove(recipient);
+            PendingOrderedMessages.Remove(recipient);
+            return;
         }
+        while (pending.Count > 0)
+        {
+            PendingOrderedMessage next = pending.Peek();
+            if (!QueuedPrivateDot.IsDrainedThrough(recipient, next.RequiredPrivateDotSequence))
+                return;
+            pending.Dequeue();
+            next.Send(recipient.PlayerIndex);
+        }
+        PendingOrderedMessages.Remove(recipient);
     }
 
     public static void SendHistory(int toClient)
@@ -741,7 +747,8 @@ internal static class DamageNetwork
         if (toClient < 0 || toClient >= Main.maxPlayers || !Main.player[toClient].active)
             return;
 
-        PlayerConnectionRegistry.Update();
+        // GetCurrent checks this slot's generation. A broadcast has already
+        // updated the full registry once for all recipients.
         EncounterPlayerKey recipient = PlayerConnectionRegistry.GetCurrent(toClient);
         List<(PublicResultSnapshot Result, long? OwnDamage)> deliveries = [];
         ResultRecipients currentRecipients = ResultRecipientPolicy.FailClosed(

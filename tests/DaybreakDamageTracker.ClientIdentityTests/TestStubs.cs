@@ -1,5 +1,5 @@
-// The harness executes production client state/serialization code; only Terraria's
-// world and graphical API surface is substituted. It does not simulate socket IO.
+// Production encounter, delivery and client state use a synthetic world, connections,
+// config and HUD. ModPacket records actual packet bytes without opening sockets.
 global using System.Globalization;
 global using Terraria;
 global using Terraria.ID;
@@ -21,6 +21,8 @@ namespace Terraria
         public const int maxPlayers = 255;
         public static int netMode = ID.NetmodeID.MultiplayerClient;
         public static bool dedServ;
+        public static bool zenithWorld;
+        public static IEnumerable<NPC> ActiveNPCs => npc.Where(value => value.active);
         public static int myPlayer;
         public static ulong GameUpdateCount;
         public static NPC[] npc = Enumerable.Range(0, maxNPCs).Select(i => new NPC { whoAmI = i }).ToArray();
@@ -37,6 +39,14 @@ namespace Terraria
         public bool friendly;
         public bool townNPC;
         public int lifeMax = 100;
+        public int life = 100;
+        public bool active = true;
+        public bool boss;
+        public const int sHeight = 900, sWidth = 1600;
+        public bool HasValidTarget;
+        public int target;
+        public (float X, float Y) Center;
+        public ModNpcStub? ModNPC;
         public T GetGlobalNPC<T>() where T : GlobalNPC, new()
         {
             if (!_globals.TryGetValue(typeof(T), out GlobalNPC? value))
@@ -46,7 +56,18 @@ namespace Terraria
         public readonly record struct HitInfo;
         public struct HitModifiers { }
     }
-    public sealed class Player { public int whoAmI; public bool active = true; }
+    public sealed class ModNpcStub
+    {
+        public string Name = string.Empty;
+        public ModNpcStub Mod => this;
+    }
+    public sealed class Player
+    {
+        public int whoAmI;
+        public bool active = true, dead, ghost;
+        public (float X, float Y) Center;
+        public string name = string.Empty;
+    }
     public sealed class Item { public int type; }
     public sealed class Projectile
     {
@@ -125,23 +146,24 @@ namespace DaybreakDamageTracker.Client.UI
 {
     internal sealed class DamageResultHudSystem
     {
-        public bool IsVisible => false;
-        public void Hide() { }
+        public readonly List<ClientHistoryEntry> Visible = [];
+        public bool IsVisible => Visible.Count > 0;
+        public void Hide() => Visible.Clear();
         public void RefreshPresentation() { }
+        public void RefreshHistory() => ClientResultHistory.RefreshVisibleEntries(Visible);
         public void ApplyLocalPreferences() { }
-        public void Append(ClientHistoryEntry entry) { }
-        public void Show(ClientHistoryEntry entry, bool automatic) { }
+        public void Append(ClientHistoryEntry entry) => Visible.Add(entry);
+        public void Show(ClientHistoryEntry entry, bool automatic) => Visible.Add(entry);
     }
 }
 
 namespace DaybreakDamageTracker.Common.Bosses
 {
-    internal static class BossCatalog { public static bool HasActiveBossClientSide() => true; }
-}
-
-namespace DaybreakDamageTracker.Common.Networking
-{
-    internal static class DamageNetwork { public static void RequestServerState() { } }
+    internal static class BossCatalog
+    {
+        public static bool HasActiveBossClientSide() => true;
+        public static bool IsCalamityBossRushActive() => false;
+    }
 }
 
 namespace DaybreakDamageTracker.Common.Systems
@@ -155,6 +177,8 @@ namespace DaybreakDamageTracker.Common.Systems
     {
         public static void MarkNpcSpawned(NPC npc) { }
         public static void MarkNpcKilled(NPC npc) { }
+        public static void SendCurrentStateToClient(int playerIndex) { }
+        public static string GetPrivateTargetOwnerKey(TargetSnapshot target) => target.ExactOwnerBossKey;
         public static TargetSnapshot PrepareTarget(NPC npc) => new(true, npc.type, -1);
         public static void RecordPlayerDamage(int owner, TargetSnapshot target, int damage) { }
     }

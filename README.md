@@ -4,9 +4,9 @@
 
 Daybreak DamageTracker is a server-controlled boss damage summary mod for Terraria 1.4.4 and tModLoader. It records the effective damage accepted by the server, presents a team ranking, and keeps each player's detailed source breakdown private to that player.
 
-This branch contains the **0.2.2 testing candidate** for the Terraria 1.4.4.9 stable line of
+This branch contains the **0.2.3 testing candidate** for the Terraria 1.4.4.9 stable line of
 tModLoader. Use the same package on the server and every client. The
-[multiplayer acceptance checks](TESTING.md#022-focused-acceptance) cover the new Boss settlement behavior.
+[multiplayer acceptance checks](TESTING.md#023-focused-acceptance) cover attribution, packet order and history refresh.
 
 ## Features
 

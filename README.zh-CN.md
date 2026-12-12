@@ -4,8 +4,8 @@
 
 Daybreak DamageTracker 是一个面向 Terraria 1.4.4 / tModLoader 多人游戏的服务端统一控制型 Boss 伤害结算模组。它统计服务端实际接受的有效伤害、展示团队排名，并把每位玩家的详细伤害来源限制为仅本人可见。
 
-此分支是 **0.2.2 测试候选**，适用基于 Terraria 1.4.4.9 的 tModLoader 稳定版。
-服务端与所有客户端请安装同一个包。新版 Boss 结算的实战步骤见[联机验收清单](TESTING.md#022-focused-acceptance)。
+此分支是 **0.2.3 测试候选**，适用基于 Terraria 1.4.4.9 的 tModLoader 稳定版。
+服务端与所有客户端请安装同一个包。伤害归属、发包顺序和历史刷新的实战步骤见[联机验收清单](TESTING.md#023-focused-acceptance)。
 
 ## 主要功能
 

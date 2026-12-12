@@ -7,6 +7,21 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\Common\Bosses\BossDescriptor.cs" Link="Production\BossDescriptor.cs" />
+    <Compile Include="..\..\Common\Bosses\BossFallbackPolicy.cs" Link="Production\BossFallbackPolicy.cs" />
+    <Compile Include="..\..\Common\Bosses\SpawnedNpcAttributionPolicy.cs" Link="Production\SpawnedNpcAttributionPolicy.cs" />
+    <Compile Include="..\..\Common\Bosses\SpawnedNpcInstancePolicy.cs" Link="Production\SpawnedNpcInstancePolicy.cs" />
+    <Compile Include="..\..\Common\Bosses\CalamityCompatibilityPolicy.cs" Link="Production\CalamityCompatibilityPolicy.cs" />
+    <Compile Include="..\..\Common\Systems\EncounterSession.cs" Link="Production\EncounterSession.cs" />
+    <Compile Include="..\..\Common\Systems\EncounterPolicy.cs" Link="Production\EncounterPolicy.cs" />
+    <Compile Include="..\..\Common\Systems\AutomaticFinalizationTracker.cs" Link="Production\AutomaticFinalizationTracker.cs" />
+    <Compile Include="..\..\Common\Systems\BossAttributionPolicy.cs" Link="Production\BossAttributionPolicy.cs" />
+    <Compile Include="..\..\Common\Systems\FinalBlowPolicy.cs" Link="Production\FinalBlowPolicy.cs" />
+    <Compile Include="..\..\Common\Systems\ServerResultHistory.cs" Link="Production\ServerResultHistory.cs" />
+    <Compile Include="..\..\Common\Networking\DamageNetwork.cs" Link="Production\DamageNetwork.cs" />
+    <Compile Include="..\..\Common\Networking\PendingStateRequestQueue.cs" Link="Production\PendingStateRequestQueue.cs" />
+    <Compile Include="..\..\Common\Networking\ProjectileProvenanceBatchQueue.cs" Link="Production\ProjectileProvenanceBatchQueue.cs" />
+    <Compile Include="..\..\Common\Config\ResultRecipients.cs" Link="Production\ResultRecipients.cs" />
     <Compile Include="..\..\Client\ClientRuntime.cs" Link="Production\ClientRuntime.cs" />
     <Compile Include="..\..\Client\ClientResultHistory.cs" Link="Production\ClientResultHistory.cs" />
     <Compile Include="..\..\Client\ChatSummaryBatcher.cs" Link="Production\ChatSummaryBatcher.cs" />

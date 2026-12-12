@@ -74,6 +74,17 @@ internal sealed class DamageResultHudSystem : ModSystem
             ResetAutomaticTimer();
     }
 
+    public void RefreshHistory()
+    {
+        if (!IsVisible)
+            return;
+        ClientResultHistory.RefreshVisibleEntries(_currentEntries);
+        if (_currentEntries.Count == 0)
+            Hide();
+        else
+            RefreshPresentation();
+    }
+
     public void RefreshPresentation()
     {
         if (!IsVisible || _uiState is null || _currentEntries.Count == 0)

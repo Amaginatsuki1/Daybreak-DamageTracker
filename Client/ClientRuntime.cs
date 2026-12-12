@@ -120,7 +120,7 @@ internal static class ClientRuntime
         ActiveBosses.AddRange(bosses);
         RebuildExactAssociations();
         MergeSuspendedSources();
-        ResolvePendingSources();
+        ReconcileSourceOwnership();
     }
 
     public static void OnEncounterStarted(long encounterId)
@@ -132,7 +132,7 @@ internal static class ClientRuntime
         _encounterPrepared = true;
         _acceptingPrivateDamage = true;
         MergeSuspendedSources();
-        ResolvePendingSources();
+        ReconcileSourceOwnership();
     }
 
     public static void OnEncounterSuspended(long encounterId)
@@ -293,7 +293,7 @@ internal static class ClientRuntime
         _historyBatchId = batchId;
         _pendingHistory = new ResultDelivery?[count];
         if (count == 0)
-            ClientResultHistory.ReplacePublicHistory([], HistoryCapacity);
+            ReplaceHistory([]);
     }
 
     public static void OnHistorySyncEntry(int batchId, int index, ResultDelivery delivery)
@@ -307,7 +307,13 @@ internal static class ClientRuntime
 
         ResultDelivery[] complete = _pendingHistory.Select(value => value!.Value).ToArray();
         _pendingHistory = [];
-        ClientResultHistory.ReplacePublicHistory(complete, HistoryCapacity);
+        ReplaceHistory(complete);
+    }
+
+    private static void ReplaceHistory(IEnumerable<ResultDelivery> entries)
+    {
+        ClientResultHistory.ReplacePublicHistory(entries, HistoryCapacity);
+        _hud?.RefreshHistory();
     }
 
     public static string FormatCompactSummary(PublicResultSnapshot result, int historyIndex = 0)
@@ -381,7 +387,7 @@ internal static class ClientRuntime
         // packet budget. Use both snapshots while the other Bosses still participate.
         ActiveBosses.Add(resultBoss);
         RebuildExactAssociations();
-        ResolvePendingSources();
+        ReconcileSourceOwnership();
         MutableSourceTree? extracted = collectSources ? new() : null;
         foreach ((PrivateSourceBucketKey bucket, MutableSourceTree tree) in CurrentSources.ToArray())
         {
@@ -395,6 +401,22 @@ internal static class ClientRuntime
         {
             if (owners.Contains(resultBoss.Key))
                 ResolvedExactAssociations.Add(target);
+        }
+        // A compact close can omit exact instances. Restrict the fallback to
+        // add/barrier types: a new controller can already be visible by now.
+        BossPresentation[] closing = ActiveBosses.Where(boss =>
+            boss.Key.Equals(resultBoss.Key, StringComparison.Ordinal)).ToArray();
+        HashSet<int> addTypes = closing.SelectMany(boss => boss.AssociatedNpcTypes).ToHashSet();
+        addTypes.ExceptWith(closing.SelectMany(boss => boss.BodyNpcTypes));
+        foreach (NPC npc in Main.ActiveNPCs)
+        {
+            if (!addTypes.Contains(npc.type))
+                continue;
+            TargetSourceKey target = TargetKey(npc);
+            PrivateSourceMatch match = MatchTarget(target);
+            if (match.Kind == PrivateSourceMatchKind.Unique &&
+                match.BossKey.Equals(resultBoss.Key, StringComparison.Ordinal))
+                ResolvedExactAssociations.Add((target.Instance, target.NpcType));
         }
         ActiveBosses.RemoveAll(value => value.Key.Equals(resultBoss.Key, StringComparison.Ordinal));
         RebuildExactAssociations();
@@ -510,14 +532,22 @@ internal static class ClientRuntime
         }
     }
 
-    private static void ResolvePendingSources()
+    private static void ReconcileSourceOwnership()
     {
-        foreach ((PrivateSourceBucketKey bucket, MutableSourceTree tree) in CurrentSources
-                     .Where(pair => string.IsNullOrEmpty(pair.Key.BossKey))
-                     .ToArray())
+        foreach ((PrivateSourceBucketKey bucket, MutableSourceTree tree) in CurrentSources.ToArray())
         {
+            // A hit can initially match an independent sibling by type. A later
+            // Armed/result association for this exact instance outranks that guess.
+            // The server's per-hit DoT attribution is already authoritative.
+            if (!string.IsNullOrEmpty(bucket.BossKey) &&
+                (!string.IsNullOrEmpty(bucket.Target.ExactOwnerBossKey) ||
+                 !ExactAssociationKeys.ContainsKey((bucket.Target.Instance, bucket.Target.NpcType))))
+                continue;
+
             PrivateSourceMatch match = MatchTarget(bucket.Target);
-            if (match.Kind == PrivateSourceMatchKind.Pending)
+            if (match.Kind == PrivateSourceMatchKind.Pending ||
+                (match.Kind == PrivateSourceMatchKind.Unique &&
+                 bucket.BossKey.Equals(match.BossKey, StringComparison.Ordinal)))
                 continue;
 
             CurrentSources.Remove(bucket);

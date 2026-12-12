@@ -15,6 +15,9 @@ internal sealed class EncounterSession
     private readonly HashSet<int> _keepAliveNpcTypes = [];
     private readonly Dictionary<NpcInstanceKey, SpawnOriginObservation> _spawnOrigins = [];
     private readonly Dictionary<NpcInstanceKey, SpawnedNpcOwnership> _spawnedNpcOwnership = [];
+    // Keep a closed owner's surviving dependents out of both type fallback and
+    // lifecycle scans. Slot reuse creates a new instance and ends this exclusion.
+    private readonly HashSet<NpcInstanceKey> _retiredDependents = [];
     private readonly HashSet<(string OwnerKey, string TargetKey)> _verifiedSpawnHandoffs = [];
     private bool _spawnedRelationshipsDirty;
 
@@ -130,14 +133,15 @@ internal sealed class EncounterSession
     {
         foreach (NPC npc in Main.ActiveNPCs)
         {
-            if (_keepAliveNpcTypes.Contains(npc.type) || IsActiveNestedDependencyForAnyBoss(npc))
+            if (IsEncounterParticipant(npc))
                 return true;
         }
         return false;
     }
 
     public bool IsEncounterParticipant(NPC npc)
-        => npc.active && (_keepAliveNpcTypes.Contains(npc.type) ||
+        => npc.active && !_retiredDependents.Contains(InstanceOf(npc)) &&
+            (_keepAliveNpcTypes.Contains(npc.type) ||
             IsActiveNestedDependencyForAnyBoss(npc));
 
     public bool HasUniqueAssociatedBoss(TargetSnapshot target)
@@ -177,6 +181,8 @@ internal sealed class EncounterSession
         foreach (NPC npc in Main.ActiveNPCs)
         {
             NpcInstanceKey targetInstance = InstanceOf(npc);
+            if (_retiredDependents.Contains(targetInstance))
+                continue;
             foreach (SessionBoss boss in _bosses.Values)
             {
                 if (boss.Outcome == EncounterOutcome.Unknown &&
@@ -200,16 +206,18 @@ internal sealed class EncounterSession
 
         foreach (SpawnOriginObservation origin in _spawnOrigins.Values.ToArray())
         {
+            if (_retiredDependents.Contains(origin.TargetInstance))
+                continue;
             List<string> originOwners = BossFallbackPolicy.FindOwnerKeys(
                 candidates,
                 origin.OriginNpcType,
                 descriptor => descriptor.Key,
-                BossCatalog.DescriptorManagesNpcType);
+                BossDescriptor.ManagesNpcType);
             List<string> targetOwners = BossFallbackPolicy.FindOwnerKeys(
                 candidates,
                 origin.TargetNpcType,
                 descriptor => descriptor.Key,
-                BossCatalog.DescriptorManagesNpcType);
+                BossDescriptor.ManagesNpcType);
             IEnumerable<string> explicitTargets = targetOwners.Where(key => candidates.Any(descriptor =>
                 descriptor.Key.Equals(key, StringComparison.Ordinal) && descriptor.HasExplicitServerOverride));
             SpawnedNpcAttribution? attribution = SpawnedNpcAttributionPolicy.Resolve(
@@ -555,8 +563,7 @@ internal sealed class EncounterSession
         for (int npcIndex = 0; npcIndex < Main.maxNPCs; npcIndex++)
         {
             NPC npc = Main.npc[npcIndex];
-            if (!npc.active ||
-                (!_keepAliveNpcTypes.Contains(npc.type) && !IsActiveNestedDependencyForAnyBoss(npc)))
+            if (!IsEncounterParticipant(npc))
                 continue;
 
             EncounterGroupState? group = FindUniqueParticipantGroup(npc);
@@ -652,6 +659,7 @@ internal sealed class EncounterSession
     public void MarkNpcSpawned(NPC spawned)
     {
         NpcInstanceKey instance = InstanceOf(spawned);
+        _retiredDependents.RemoveWhere(old => old.Slot == instance.Slot && old != instance);
         foreach (NpcInstanceKey stale in _spawnOrigins.Keys
                      .Concat(_spawnedNpcOwnership.Keys)
                      .Where(value => value.Slot == instance.Slot && value != instance)
@@ -675,7 +683,7 @@ internal sealed class EncounterSession
 
             SessionBoss[] originOwners = _bosses.Values
                 .Where(boss => boss.Outcome == EncounterOutcome.Unknown &&
-                               BossCatalog.DescriptorManagesNpcType(boss.Descriptor, originNpcType))
+                               BossDescriptor.ManagesNpcType(boss.Descriptor, originNpcType))
                 .Take(2)
                 .ToArray();
             if (originOwners.Length == 1)
@@ -941,8 +949,34 @@ internal sealed class EncounterSession
             .Select(CreatePresentation)
             .ToList();
 
+    private void RetireSurvivingDependents(string groupKey)
+    {
+        // Resolve against the complete set of siblings before changing any outcome.
+        // Explicit add/barrier types often have no dynamic ownership entry. Include
+        // their concrete instances in the result and in filtered BossClosed packets.
+        List<NpcInstanceKey> retired = [];
+        foreach (NPC npc in Main.ActiveNPCs)
+        {
+            TargetSnapshot target = CaptureTarget(true, npc);
+            SessionBoss? owner = FindUniqueAssociatedBoss(target);
+            if (owner is null || !GroupKey(owner.Descriptor).Equals(groupKey, StringComparison.Ordinal))
+                continue;
+            if (string.IsNullOrEmpty(target.ExactOwnerBossKey) &&
+                !owner.Descriptor.ExcludedBodyNpcTypes.Contains(npc.type))
+                continue;
+
+            retired.Add(target.Instance);
+            owner.SettledDependents.Add(new AssociatedNpcInstance(
+                target.Instance.Slot, npc.type, target.Instance.SpawnSerial));
+        }
+        // A linked segment's root may be retiring in this same pass.
+        _retiredDependents.UnionWith(retired);
+    }
+
     private void SetGroupOutcome(string groupKey, EncounterOutcome outcome)
     {
+        if (outcome != EncounterOutcome.Unknown)
+            RetireSurvivingDependents(groupKey);
         List<SessionBoss> group = _bosses.Values
             .Where(value => string.Equals(GroupKey(value.Descriptor), groupKey, StringComparison.Ordinal))
             .ToList();
@@ -1004,13 +1038,18 @@ internal sealed class EncounterSession
     }
 
     private SessionBoss? FindUniqueAssociatedBoss(TargetSnapshot target)
-        => BossAttributionPolicy.FindUnique(
+    {
+        if (_retiredDependents.Contains(target.Instance) || _retiredDependents.Contains(target.RootInstance))
+            return null;
+
+        return BossAttributionPolicy.FindUnique(
             _bosses.Values.Where(boss => boss.Outcome == EncounterOutcome.Unknown),
             target.NpcType,
             target.RootNpcType,
             boss => boss.AssociatedNpcTypes,
             target.ExactOwnerBossKey,
             boss => boss.Descriptor.Key);
+    }
 
     private string? ResolveUniqueExplicitFinalGroup(int npcType, NpcInstanceKey instance)
     {
@@ -1102,6 +1141,7 @@ internal sealed class EncounterSession
                                pair.Value.OriginInstance,
                                boss.ObservedParticipantInstances))
             .Select(pair => new AssociatedNpcInstance(pair.Key.Slot, pair.Value.TargetNpcType, pair.Key.SpawnSerial))
+            .Concat(boss.SettledDependents)
             .Distinct()
             .OrderBy(value => value.NpcIndex)
             .ToList()
@@ -1137,7 +1177,8 @@ internal sealed class EncounterSession
            ownership.OwnerKey.Equals(ownerKey, StringComparison.Ordinal);
 
     private bool IsSuppressedNestedInstance(NpcInstanceKey instance, string bossKey)
-        => _spawnedNpcOwnership.TryGetValue(instance, out SpawnedNpcOwnership ownership) &&
+        => _retiredDependents.Contains(instance) ||
+           _spawnedNpcOwnership.TryGetValue(instance, out SpawnedNpcOwnership ownership) &&
            IsOwnershipCurrent(ownership) &&
            ownership.NestedBossKey?.Equals(bossKey, StringComparison.Ordinal) == true;
 
@@ -1163,6 +1204,7 @@ internal sealed class EncounterSession
             .Where(pair => IsOwnershipCurrent(pair.Value) &&
                            pair.Value.NestedBossKey?.Equals(descriptor.Key, StringComparison.Ordinal) == true)
             .Select(pair => pair.Key)
+            .Concat(_retiredDependents)
             .ToHashSet();
         return SpawnedNpcInstancePolicy.ShouldSuppressNestedDescriptor(activeManaged, nested);
     }
@@ -1365,6 +1407,7 @@ internal sealed class EncounterSession
             }
         }
         public bool ResultPublished { get; set; }
+        public List<AssociatedNpcInstance> SettledDependents { get; } = [];
         public bool ExplicitFinalKill { get; set; }
         public bool ProvisionalLastParticipantKill { get; set; }
         public bool ObservedNonKillDisappearance { get; set; }

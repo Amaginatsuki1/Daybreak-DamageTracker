@@ -73,6 +73,49 @@ List<(string Name, Action Run)> tests =
         AssertTree(Finish(Boss("A", new AssociatedNpcInstance(12, 20, 410)), 15), (11, 15));
         AssertTree(Finish(sibling, 7), (22, 7));
     }),
+    ("late Armed corrects a type guess even if the independent Boss settles first", () =>
+    {
+        NPC child = Spawn(12, 20, 412);
+        NPC independent = Spawn(13, 20, 413);
+        BossPresentation b = Boss("B");
+        b.AssociatedNpcTypes = [20];
+        Arm(Boss("A"), b);
+        Hit(child, 11, 80);
+        Hit(independent, 22, 20);
+        BossPresentation a = Boss("A", new AssociatedNpcInstance(12, 20, 412));
+        Arm(a, b);
+        AssertTree(Finish(b, 20), (22, 20));
+        AssertTree(Finish(a, 80), (11, 80));
+    }),
+    ("result-only exact ownership corrects a type guess and preserves authoritative DoT", () =>
+    {
+        NPC child = Spawn(12, 20, 414);
+        BossPresentation b = Boss("B");
+        b.AssociatedNpcTypes = [20];
+        Arm(Boss("A"), b);
+        Hit(child, 11, 80);
+        ClientRuntime.RecordPrivateDamage(new TargetSnapshot(true, 20, -1, new(12, 414), "B"),
+            new(DamageRootKind.Item, 33), new(DamageLeafKind.Debuff, 1), 3);
+        AssertTree(Finish(Boss("A", new AssociatedNpcInstance(12, 20, 414)), 80), (11, 80));
+        AssertTree(Finish(b, 3), (33, 3));
+    }),
+    ("a type-only add hit during a gap cannot follow a resummon or filtered close", () =>
+    {
+        NPC old = Spawn(12, 20, 415);
+        BossPresentation a = Boss("A");
+        a.BodyNpcTypes = [10];
+        a.AssociatedNpcTypes = [10, 20];
+        BossPresentation b = Boss("B");
+        b.AssociatedNpcTypes = [30];
+        Arm(a, b);
+        ClientRuntime.OnBossClosed(1, a);
+        Hit(old, 11, 80);
+        NPC fresh = Spawn(13, 20, 416);
+        Hit(fresh, 22, 20);
+        Arm(a, b);
+        Hit(old, 11, 40);
+        AssertTree(Finish(a, 20, occurrence: 2), (22, 20));
+    }),
     ("a surviving add cannot donate damage to a repeat summon after a compact result", () =>
     {
         NPC oldAdd = Spawn(12, 20, 420);
@@ -304,15 +347,27 @@ List<(string Name, Action Run)> tests =
     })
 ];
 
+tests.AddRange(EncounterReplays.Cases);
+int failures = 0;
 foreach ((string name, Action run) in tests)
 {
     Main.netMode = NetmodeID.MultiplayerClient;
+    Main.dedServ = false;
     ClientRuntime.ResetForWorld();
-    Main.npc = Enumerable.Range(0, Main.maxNPCs).Select(i => new NPC { whoAmI = i }).ToArray();
-    run();
-    Console.WriteLine($"PASS {name}");
+    Main.npc = Enumerable.Range(0, Main.maxNPCs).Select(i => new NPC { whoAmI = i, active = false }).ToArray();
+    try
+    {
+        run();
+        Console.WriteLine($"PASS {name}");
+    }
+    catch (Exception error)
+    {
+        failures++;
+        Console.Error.WriteLine($"FAIL {name} {error}");
+    }
 }
-Console.WriteLine($"Client identity integration: {tests.Count}/{tests.Count} passed.");
+Console.WriteLine($"Encounter and client integration: {tests.Count - failures}/{tests.Count} passed.");
+Environment.ExitCode = failures == 0 ? 0 : 1;
 
 static NPC Spawn(int slot, int type, long serial)
 {

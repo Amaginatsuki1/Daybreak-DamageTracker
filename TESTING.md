@@ -1,8 +1,33 @@
 # Test checklist
 
+## 0.2.3 focused acceptance
+
+Use the same 0.2.3 package on an isolated dedicated server and two clients. Choose
+different items for each target. Check the public ledger and each private tree separately.
+
+1. Fight A alongside an independent B. Have A spawn a child of B's type. Finish A
+   while its child survives. Hit that child again. B's ranking, body subtotal and
+   kill status must be unchanged. A fresh B in the reused slot must still count.
+2. Hit that child before the client receives its parent association. Repeat with
+   the independent B settling first after the update. Only A should show the
+   child's item. Server-confirmed DoT must retain the owner captured at the tick.
+3. Configure an add or barrier for A. Leave B active. Hit the surviving add in the
+   gap after A settles and again after A returns. Only the new add and new body
+   count for the second A. Check both ordinary delivery and spectators joining
+   the second fight under contributor-only delivery.
+4. Apply DoT to A and a newly arriving B in the same update. Check B's first tick
+   against its private tree. Repeat with a queued burst across several updates.
+5. Hide ranking and duration on the server, finish a fight and reopen those fields
+   while idle. Check the open panel and `/dt` without reconnecting. The original
+   time, permitted rows and own sources must survive. Restrict recipients and
+   confirm unauthorized spectator history disappears from the open panel.
+
+The client identity test project replays production encounter logic and packet
+bytes in memory. These checks also exercise real connections, NPC behavior and UI.
+
 ## 0.2.2 focused acceptance
 
-Use two clients and an isolated dedicated server, all running 0.2.2. Use different weapons
+Use two clients and an isolated dedicated server, all running the same candidate. Use different weapons
 in the following steps so the source tree makes a misplaced hit visible.
 
 1. Fight two Bosses with overlapping lifetimes. Hit an add or shield shortly before its
@@ -23,7 +48,7 @@ to verify the entire combination.
 
 ## 0.2.1 focused acceptance
 
-These checks also apply to 0.2.2. Use a disposable world and identical packages on both
+These checks also apply to 0.2.3. Use a disposable world and identical packages on both
 clients and the dedicated server.
 
 1. **Totals:** finish a fight containing both identified weapon damage and an unidentified

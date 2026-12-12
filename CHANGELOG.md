@@ -4,6 +4,22 @@
 
 Notable changes are documented here. Versions follow the mod version in `build.txt`.
 
+## 0.2.3
+
+### 简体中文
+
+- 同场战斗中，已结算 Boss 的存活召唤物不再计入同类型的独立 Boss 的排名、本体伤害或存活判定。自定义小怪和护盾按实例退出本轮，重新召唤后仍可正常统计新实例。
+- 开战更新或结算时收到的精确 NPC 归属会纠正客户端按类型暂存的命中。服务端已确认的持续伤害保留原归属。
+- 同一玩家的持续伤害按开战和结算通知分批发送，避免后续伤害先于通知到达。
+- 服务端更改展示规则后，按接收权限重新发送历史并刷新已打开的面板，保留本人的伤害明细。
+
+### English
+
+- Surviving dependents of a settled Boss no longer contribute to a same-type sibling's ranking, body damage or lifetime. Configured adds and shields retire with their summon, leaving fresh instances eligible.
+- Exact NPC associations in encounter updates and results correct tentative type matches. Server-confirmed DoT retains its original owner.
+- Private DoT batches respect each recipient's encounter notifications and settlement order.
+- A server policy change refreshes authorized history and open panels while retaining the player's local breakdown.
+
 ## 0.2.2
 
 ### 简体中文
