@@ -4,7 +4,8 @@ internal enum PrivateSourceMatchKind : byte
 {
     Pending,
     Unique,
-    Ambiguous
+    Ambiguous,
+    Closed
 }
 
 internal readonly record struct PrivateSourceMatch(PrivateSourceMatchKind Kind, string BossKey);

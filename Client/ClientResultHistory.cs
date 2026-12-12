@@ -50,6 +50,21 @@ internal static class ClientResultHistory
     public static ClientHistoryEntry? GetZeroBased(int index)
         => index >= 0 && index < EntriesInternal.Count ? EntriesInternal[index] : null;
 
+    // A visible panel can contain a selection of several results in display order.
+    // Only rebind those still delivered to this connection, without opening others.
+    public static void RefreshVisibleEntries(List<ClientHistoryEntry> visible)
+    {
+        for (int index = visible.Count - 1; index >= 0; index--)
+        {
+            ResultKey key = KeyOf(visible[index].Public);
+            ClientHistoryEntry? replacement = EntriesInternal.FirstOrDefault(entry => KeyOf(entry.Public) == key);
+            if (replacement is null)
+                visible.RemoveAt(index);
+            else
+                visible[index] = replacement;
+        }
+    }
+
     public static void Trim(int capacity)
     {
         capacity = Math.Clamp(capacity, 1, 10);
